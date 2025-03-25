@@ -222,6 +222,10 @@ def write_gazebo_xacro(joints_dict, links_xyz_dict, inertial_dict, package_name,
         gazebo = Element('gazebo')
         plugin = SubElement(gazebo, 'plugin')
         plugin.attrib = {'name':'control', 'filename':'libgazebo_ros_control.so'}
+        robot_ns = SubElement(plugin, 'robotNamespace')
+        robot_ns.text = '/'+robot_name+'_controller'
+        robot_sym = SubElement(plugin, 'robotSimType')
+        robot_sym.text = 'gazebo_ros_control/DefaultRobotHWSim'
         gazebo_xml = "\n".join(utils.prettify(gazebo).split("\n")[1:])
         f.write(gazebo_xml)
 
@@ -293,6 +297,7 @@ def write_display_launch(package_name, robot_name, save_dir):
 
     file_name = save_dir + '/launch/display.launch'    
     with open(file_name, mode='w') as f:
+        f.write('<?xml version="1.0" ?>\n')
         f.write(launch_xml)
 
 def write_gazebo_launch(package_name, robot_name, save_dir):
@@ -339,6 +344,7 @@ def write_gazebo_launch(package_name, robot_name, save_dir):
     
     file_name = save_dir + '/launch/' + 'gazebo.launch'    
     with open(file_name, mode='w') as f:
+        f.write('<?xml version="1.0" ?>\n')
         f.write(launch_xml)
 
 
@@ -376,7 +382,7 @@ def write_control_launch(package_name, robot_name, save_dir, joints_dict):
 
     node_controller = Element('node')
     node_controller.attrib = {'name':'controller_spawner', 'pkg':'controller_manager', 'type':'spawner',\
-                    'respawn':'false', 'output':'screen', 'ns':robot_name,\
+                    'respawn':'false', 'output':'screen', 'ns':robot_name + '_controller',\
                     'args':'{}'.format(controller_args_str)}
     
     node_publisher = Element('node')
@@ -392,10 +398,11 @@ def write_control_launch(package_name, robot_name, save_dir, joints_dict):
 
     file_name = save_dir + '/launch/controller.launch'    
     with open(file_name, mode='w') as f:
+        f.write('<?xml version="1.0" ?>\n')
         f.write('<launch>\n')
         f.write('\n')
         #for some reason ROS is very picky about the attribute ordering, so we'll bitbang this element
-        f.write('<rosparam file="$(find {})/launch/controller.yaml" command="load"/>'.format(package_name))
+        f.write('<rosparam file="$(find {})/config/controller.yaml" command="load"/>'.format(package_name))
         f.write('\n')
         f.write(launch_xml)
         f.write('\n')
@@ -404,7 +411,7 @@ def write_control_launch(package_name, robot_name, save_dir, joints_dict):
 
 def write_yaml(package_name, robot_name, save_dir, joints_dict):
     """
-    write yaml file "save_dir/launch/controller.yaml"
+    write yaml file "save_dir/config/controller.yaml"
     
     
     Parameter
@@ -416,11 +423,11 @@ def write_yaml(package_name, robot_name, save_dir, joints_dict):
     joints_dict: dict
         information of the joints
     """
-    try: os.mkdir(save_dir + '/launch')
+    try: os.mkdir(save_dir + '/config')
     except: pass 
 
     controller_name = robot_name + '_controller'
-    file_name = save_dir + '/launch/controller.yaml'
+    file_name = save_dir + '/config/controller.yaml'
     with open(file_name, 'w') as f:
         f.write(controller_name + ':\n')
         # joint_state_controller
