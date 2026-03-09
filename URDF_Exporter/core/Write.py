@@ -10,6 +10,50 @@ from xml.etree.ElementTree import Element, SubElement
 from . import Link, Joint
 from ..utils import utils
 
+
+def topo_sort_joints(joints_dict):
+    """Sort joint names so that parents are always processed before children.
+
+    This ensures links_xyz_dict is populated in the correct order when
+    joints have chains deeper than one level (e.g. base_link -> A -> B).
+    """
+    # Build a set of all link names that are children
+    child_to_joint = {}
+    for j in joints_dict:
+        child_to_joint[joints_dict[j]['child']] = j
+
+    # Start from joints whose parent is base_link, then follow the chain
+    sorted_names = []
+    visited = set()
+    queue = [j for j in joints_dict if joints_dict[j]['parent'] == 'base_link']
+
+    while queue:
+        j = queue.pop(0)
+        if j in visited:
+            continue
+        # Ensure parent joint is processed first (if parent isn't base_link)
+        parent = joints_dict[j]['parent']
+        if parent != 'base_link' and parent in child_to_joint:
+            parent_joint = child_to_joint[parent]
+            if parent_joint not in visited:
+                queue.insert(0, j)
+                queue.insert(0, parent_joint)
+                continue
+        visited.add(j)
+        sorted_names.append(j)
+        # Enqueue joints whose parent is this joint's child
+        child = joints_dict[j]['child']
+        for j2 in joints_dict:
+            if joints_dict[j2]['parent'] == child and j2 not in visited:
+                queue.append(j2)
+
+    # Append any remaining joints not reached (shouldn't happen in a valid tree)
+    for j in joints_dict:
+        if j not in visited:
+            sorted_names.append(j)
+
+    return sorted_names
+
 def write_link_urdf(joints_dict, repo, links_xyz_dict, file_name, inertial_dict):
     """
     Write links information into urdf "repo/file_name"
@@ -45,8 +89,8 @@ def write_link_urdf(joints_dict, repo, links_xyz_dict, file_name, inertial_dict)
         f.write(link.link_xml)
         f.write('\n')
 
-        # others
-        for joint in joints_dict:
+        # others (sorted so parent links are written before children)
+        for joint in topo_sort_joints(joints_dict):
             name = joints_dict[joint]['child']
             center_of_mass = \
                 [ i-j for i, j in zip(inertial_dict[name]['center_of_mass'], joints_dict[joint]['xyz'])]
@@ -78,7 +122,7 @@ def write_joint_urdf(joints_dict, repo, links_xyz_dict, file_name):
     """
     
     with open(file_name, mode='a') as f:
-        for j in joints_dict:
+        for j in topo_sort_joints(joints_dict):
             parent = joints_dict[j]['parent']
             child = joints_dict[j]['child']
             joint_type = joints_dict[j]['type']
@@ -90,12 +134,33 @@ def write_joint_urdf(joints_dict, repo, links_xyz_dict, file_name):
             except KeyError as ke:
                 app = adsk.core.Application.get()
                 ui = app.userInterface
-                ui.messageBox("There seems to be an error with the connection between\n\n%s\nand\n%s\n\nCheck \
-whether the connections\nparent=component2=%s\nchild=component1=%s\nare correct or if you need \
-to swap component1<=>component2"
-                % (parent, child, parent, child), "Error!")
+                missing = str(ke)
+                known_links = sorted(links_xyz_dict.keys())
+                all_parents = sorted(set(joints_dict[jj]['parent'] for jj in joints_dict))
+                all_children = sorted(set(joints_dict[jj]['child'] for jj in joints_dict))
+                # Find if missing link appears as a child in any joint
+                is_child = missing.strip("'") in all_children
+                ui.messageBox(
+                    "KeyError: %s not found in links_xyz_dict\n\n"
+                    "Joint: %s\n"
+                    "  parent: %s (in dict: %s)\n"
+                    "  child: %s (in dict: %s)\n\n"
+                    "Known links so far:\n  %s\n\n"
+                    "All parents in joints:\n  %s\n\n"
+                    "All children in joints:\n  %s\n\n"
+                    "Is '%s' a child of any joint? %s\n\n"
+                    "If the missing link is a parent but never appears as a child of "
+                    "another joint, it has no path back to base_link. "
+                    "Add a joint connecting it to base_link or another link."
+                    % (missing, j, parent, parent in links_xyz_dict,
+                       child, child in links_xyz_dict,
+                       '\n  '.join(known_links),
+                       '\n  '.join(all_parents),
+                       '\n  '.join(all_children),
+                       missing.strip("'"), is_child),
+                    "Error - Missing Link!")
                 quit()
-                
+
             joint = Joint.Joint(name=j, joint_type = joint_type, xyz=xyz, \
             axis=joints_dict[j]['axis'], parent=parent, child=child, \
             upper_limit=upper_limit, lower_limit=lower_limit)
@@ -177,7 +242,7 @@ def write_transmissions_xacro(joints_dict, links_xyz_dict, inertial_dict, packag
         f.write('<robot name="{}" xmlns:xacro="http://www.ros.org/wiki/xacro" >\n'.format(robot_name))
         f.write('\n')
 
-        for j in joints_dict:
+        for j in topo_sort_joints(joints_dict):
             parent = joints_dict[j]['parent']
             child = joints_dict[j]['child']
             joint_type = joints_dict[j]['type']
@@ -194,7 +259,7 @@ whether the connections\nparent=component2=%s\nchild=component1=%s\nare correct 
 to swap component1<=>component2"
                 % (parent, child, parent, child), "Error!")
                 quit()
-                
+
             joint = Joint.Joint(name=j, joint_type = joint_type, xyz=xyz, \
             axis=joints_dict[j]['axis'], parent=parent, child=child, \
             upper_limit=upper_limit, lower_limit=lower_limit)
